@@ -304,31 +304,43 @@ struct S6RiekfUpdateBench {
 
             const auto M0d = ms2::build_invariant_measurement<double>(clones_d, obs_d, pf_d);
 
+            std::size_t skipped = 0;
             double worst_fd = 0.0;
             double worst_fd_T = 0.0;
             if (M0d.ok) {
                 for (std::size_t c = 0; c < nc; ++c) {
                     for (std::size_t k = 0; k < 6; ++k) {
-                        auto cp = clones_d;
-                        auto cm = clones_d;
-                        if (k < 3) {
-                            V3d phi_p{}, phi_m{};
-                            phi_p[k] = fd_eps_d;
-                            phi_m[k] = -fd_eps_d;
-                            cp[c].R = SO3d::exp(phi_p) * cp[c].R;
-                            cp[c].p = SO3d::exp(phi_p) * cp[c].p;
-                            cm[c].R = SO3d::exp(phi_m) * cm[c].R;
-                            cm[c].p = SO3d::exp(phi_m) * cm[c].p;
-                        } else {
-                            cp[c].p[k - 3] += fd_eps_d;
-                            cm[c].p[k - 3] -= fd_eps_d;
+                        auto Mpd = M0d;
+                        auto Mmd = M0d;
+                        double eps = fd_eps_d;
+                        bool valid = false;
+                        for (int attempt = 0; attempt < 8 && !valid; ++attempt) {
+                            auto cp = clones_d;
+                            auto cm = clones_d;
+                            if (k < 3) {
+                                V3d phi_p{}, phi_m{};
+                                phi_p[k] = eps;
+                                phi_m[k] = -eps;
+                                cp[c].R = SO3d::exp(phi_p) * cp[c].R;
+                                cp[c].p = SO3d::exp(phi_p) * cp[c].p;
+                                cm[c].R = SO3d::exp(phi_m) * cm[c].R;
+                                cm[c].p = SO3d::exp(phi_m) * cm[c].p;
+                            } else {
+                                cp[c].p[k - 3] += eps;
+                                cm[c].p[k - 3] -= eps;
+                            }
+                            Mpd = ms2::build_invariant_measurement<double>(cp, obs_d, pf_d);
+                            Mmd = ms2::build_invariant_measurement<double>(cm, obs_d, pf_d);
+                            valid = Mpd.ok && Mmd.ok;
+                            if (!valid)
+                                eps *= 0.5;
                         }
-                        const auto Mpd = ms2::build_invariant_measurement<double>(cp, obs_d, pf_d);
-                        const auto Mmd = ms2::build_invariant_measurement<double>(cm, obs_d, pf_d);
-                        if (!Mpd.ok || !Mmd.ok)
+                        if (!valid) {
+                            ++skipped;
                             continue;
+                        }
                         for (std::size_t row = 0; row < M0d.rows2; ++row) {
-                            const double fd = (Mpd.r[row] - Mmd.r[row]) / (2.0 * fd_eps_d);
+                            const double fd = (Mpd.r[row] - Mmd.r[row]) / (2.0 * eps);
                             const double Hv_d = -M0d.H_x[row * n + 6 * c + k];
                             const double Hv_T = -static_cast<double>(M.H_x[row * n + 6 * c + k]);
                             const double scale_d = std::max(std::abs(fd), std::abs(Hv_d));
@@ -339,6 +351,12 @@ struct S6RiekfUpdateBench {
                     }
                 }
             }
+            r.push_back(inv::check_scalar(static_cast<double>(skipped),
+                                          0.0,
+                                          inv::Bound::Upper,
+                                          kInvStage,
+                                          "jacobian.fd_coverage",
+                                          "skipped_columns"));
             // worst_fd/worst_fd_T <= 0 means every entry passed.
             r.push_back(inv::check_scalar(
                 worst_fd, 0.0, inv::Bound::Upper, kInvStage, "jacobian.matches_finite_diff", "excess_atol_rtol"));

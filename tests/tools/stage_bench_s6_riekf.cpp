@@ -9,6 +9,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cmath>
+
 namespace {
 namespace bn = branes::tools::bench;
 using B = bn::S6RiekfUpdateBench;
@@ -83,4 +86,53 @@ TEST_CASE("S6 R-IEKF: every built-in fixture passes all invariants (float)", "[t
             REQUIRE(res.pass);
         }
     }
+}
+
+namespace {
+template <typename T>
+void check_accepted_update_moves_poses() {
+    using V3 = branes::math::lie::detail::Vec<T, 3>;
+    using V2 = branes::math::lie::detail::Vec<T, 2>;
+    B::Input<T> in;
+    for (int c = 0; c < 3; ++c) {
+        branes::sdk::msckf::InvariantClone<T> cl;
+        cl.p = V3{{static_cast<T>(0.5 * c), T(0), T(0)}};
+        in.clones.push_back(cl);
+    }
+    in.p_f = V3{{T(0), T(0), T(3)}};
+    in.sigma = static_cast<T>(0.01);
+    // Small nonzero residual on every observation.
+    for (int c = 0; c < 3; ++c)
+        in.obs.push_back(
+            {static_cast<std::size_t>(c), 0, V2{{static_cast<T>(-0.5 * c / 3.0 + 0.02), static_cast<T>(0.02)}}});
+
+    const auto before = in.clones;
+    const auto out = B::run<T>(in, branes::tools::bench::kShipped);
+
+    REQUIRE(out.applied);
+    REQUIRE(out.clones_after.size() == before.size());
+    double moved = 0.0;
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        const auto qb = before[i].R.quaternion();
+        const auto qa = out.clones_after[i].R.quaternion();
+        for (int k = 0; k < 4; ++k) {
+            REQUIRE(std::isfinite(static_cast<double>(qa[k])));
+            moved = std::max(moved, std::abs(static_cast<double>(qa[k] - qb[k])));
+        }
+        for (int k = 0; k < 3; ++k) {
+            REQUIRE(std::isfinite(static_cast<double>(out.clones_after[i].p[k])));
+            moved = std::max(moved, std::abs(static_cast<double>(out.clones_after[i].p[k] - before[i].p[k])));
+        }
+    }
+    INFO("max pose change = " << moved);
+    REQUIRE(moved > 0.0);
+}
+}  // namespace
+
+TEST_CASE("S6 R-IEKF: accepted update corrects clone poses (double)", "[tools][bench][s6][riekf][retraction]") {
+    check_accepted_update_moves_poses<double>();
+}
+
+TEST_CASE("S6 R-IEKF: accepted update corrects clone poses (float)", "[tools][bench][s6][riekf][retraction][float]") {
+    check_accepted_update_moves_poses<float>();
 }
