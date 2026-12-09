@@ -165,3 +165,27 @@ TEST_CASE("S6 R-IEKF: update reduces reprojection residual of a perturbed clone"
     INFO("residual^2 before = " << before << ", after = " << after);
     REQUIRE(after < before);
 }
+
+TEST_CASE("S6 R-IEKF: Jacobian FD check tolerates large observation offsets", "[tools][bench][s6][riekf][fd]") {
+    const auto sc = B::make_scene();
+    B::Input<double> in;
+    in.clones = sc.clones;
+    in.p_f = sc.feats[0];
+    in.sigma = 0.01;
+    in.obs = B::track(sc.clones, sc.feats[0]);
+    for (auto& o : in.obs)
+        o.xy[0] += 10.0;  // large residual magnitude stresses cancellation in r+ - r-
+
+    const auto out = B::run<double>(in, bn::kShipped);
+    REQUIRE(out.applied);
+    const auto rs = B::invariants<double>(in, out, B::known_answer());
+    bool found = false;
+    for (const auto& res : rs) {
+        if (res.name == "jacobian.matches_finite_diff") {
+            found = true;
+            INFO("excess = " << res.value);
+            REQUIRE(res.pass);
+        }
+    }
+    REQUIRE(found);
+}

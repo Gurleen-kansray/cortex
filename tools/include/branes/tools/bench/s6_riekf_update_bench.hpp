@@ -253,7 +253,8 @@ struct S6RiekfUpdateBench {
         //
         // Tolerance: standard split absolute+relative form
         //   pass  iff  |fd - Hv| <= atol + rtol * max(|fd|, |Hv|)
-        // Central differences give O(h^2) truncation, so atol = rtol = h^2 = eps_double.
+        // Step h = sqrt(eps_double); atol = rtol = sqrt(eps_double), plus a round-off term
+        // eps_double * (|r+| + |r-|) / (2h) for cancellation in the residual difference.
         // Double Jacobian (M0d.H_x) uses eps_double; T-precision (M.H_x) uses
         // eps_double + eps_T to absorb one T-ULP of Jacobian quantization.
         {
@@ -345,8 +346,11 @@ struct S6RiekfUpdateBench {
                             const double Hv_T = -static_cast<double>(M.H_x[row * n + 6 * c + k]);
                             const double scale_d = std::max(std::abs(fd), std::abs(Hv_d));
                             const double scale_T = std::max(std::abs(fd), std::abs(Hv_T));
-                            worst_fd = std::max(worst_fd, std::abs(fd - Hv_d) - (fd_tol + fd_tol * scale_d));
-                            worst_fd_T = std::max(worst_fd_T, std::abs(fd - Hv_T) - (fd_tol_T + fd_tol_T * scale_T));
+                            const double rnd = std::numeric_limits<double>::epsilon() *
+                                               (std::abs(Mpd.r[row]) + std::abs(Mmd.r[row])) / (2.0 * eps);
+                            worst_fd = std::max(worst_fd, std::abs(fd - Hv_d) - (fd_tol + fd_tol * scale_d + rnd));
+                            worst_fd_T =
+                                std::max(worst_fd_T, std::abs(fd - Hv_T) - (fd_tol_T + fd_tol_T * scale_T + rnd));
                         }
                     }
                 }
