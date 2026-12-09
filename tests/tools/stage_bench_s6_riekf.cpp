@@ -136,3 +136,32 @@ TEST_CASE("S6 R-IEKF: accepted update corrects clone poses (double)", "[tools][b
 TEST_CASE("S6 R-IEKF: accepted update corrects clone poses (float)", "[tools][bench][s6][riekf][retraction][float]") {
     check_accepted_update_moves_poses<float>();
 }
+
+TEST_CASE("S6 R-IEKF: update reduces reprojection residual of a perturbed clone",
+          "[tools][bench][s6][riekf][retraction]") {
+    namespace ms2 = branes::sdk::msckf;
+    const auto sc = B::make_scene();
+    const auto pf = sc.feats[0];
+
+    B::Input<double> in;
+    in.clones = sc.clones;
+    in.p_f = pf;
+    in.sigma = 0.01;
+    in.obs = B::track(sc.clones, pf);  // exact observations from the true poses
+    in.clones[1].p[1] += 0.05;         // perturb one clone; a feature shift cannot absorb this
+
+    auto res_norm = [&](const auto& cl) {
+        const auto M = ms2::build_invariant_measurement<double>(cl, in.obs, pf);
+        REQUIRE(M.ok);
+        double s = 0.0;
+        for (const double v : M.r)
+            s += v * v;
+        return s;
+    };
+    const double before = res_norm(in.clones);
+    const auto out = B::run<double>(in, bn::kShipped);
+    REQUIRE(out.applied);
+    const double after = res_norm(out.clones_after);
+    INFO("residual^2 before = " << before << ", after = " << after);
+    REQUIRE(after < before);
+}
