@@ -22,6 +22,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -55,7 +56,9 @@ DynMat<T> principal_submatrix(const DynMat<T>& P, std::size_t off) {
 /// Max |a(i,j) - b(i,j)| over all entries.
 template <math::Scalar T>
 double max_abs_diff(const DynMat<T>& a, const DynMat<T>& b) {
-    assert(a.rows == b.rows && a.cols == b.cols);
+    if (a.rows != b.rows || a.cols != b.cols) {
+        return std::numeric_limits<double>::infinity();
+    }
     double mx = 0.0;
     for (std::size_t i = 0; i < a.rows * a.cols; ++i) {
         const double diff = std::abs(static_cast<double>(a.d[i] - b.d[i]));
