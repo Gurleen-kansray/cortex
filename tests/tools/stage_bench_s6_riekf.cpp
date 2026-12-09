@@ -174,7 +174,7 @@ TEST_CASE("S6 R-IEKF: Jacobian FD check tolerates large observation offsets", "[
     in.sigma = 0.01;
     in.obs = B::track(sc.clones, sc.feats[0]);
     for (auto& o : in.obs)
-        o.xy[0] += 10.0;  // large residual magnitude stresses cancellation in r+ - r-
+        o.xy[0] += 1e9;  // large residual magnitude stresses cancellation in r+ - r-
 
     const auto out = B::run<double>(in, bn::kShipped);
     REQUIRE(out.applied);

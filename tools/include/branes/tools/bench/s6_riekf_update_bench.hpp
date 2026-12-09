@@ -253,10 +253,10 @@ struct S6RiekfUpdateBench {
         //
         // Tolerance: standard split absolute+relative form
         //   pass  iff  |fd - Hv| <= atol + rtol * max(|fd|, |Hv|)
-        // Step h = sqrt(eps_double); atol = rtol = sqrt(eps_double), plus a round-off term
-        // eps_double * (|r+| + |r-|) / (2h) for cancellation in the residual difference.
-        // Double Jacobian (M0d.H_x) uses eps_double; T-precision (M.H_x) uses
-        // eps_double + eps_T to absorb one T-ULP of Jacobian quantization.
+        // Step h = sqrt(eps_double); atol = rtol = sqrt(eps_double), FD differences the
+        // predicted projection (observations zeroed), so large offsets cannot cancel.
+        // Double Jacobian (M0d.H_x) uses sqrt(eps_double); T-precision (M.H_x) uses
+        // sqrt(eps_double) + eps_T to absorb one T-ULP of Jacobian quantization.
         {
             using Cd = branes::sdk::msckf::InvariantClone<double>;
             using Od = branes::sdk::msckf::InvariantObs<double>;
@@ -304,6 +304,11 @@ struct S6RiekfUpdateBench {
                 pf_d[i] = static_cast<double>(in.p_f[i]);
 
             const auto M0d = ms2::build_invariant_measurement<double>(clones_d, obs_d, pf_d);
+            auto obs_d0 = obs_d;  // zeroed obs: FD differences the prediction only
+            for (auto& o : obs_d0) {
+                o.xy[0] = 0.0;
+                o.xy[1] = 0.0;
+            }
 
             std::size_t skipped = 0;
             double worst_fd = 0.0;
@@ -330,8 +335,8 @@ struct S6RiekfUpdateBench {
                                 cp[c].p[k - 3] += eps;
                                 cm[c].p[k - 3] -= eps;
                             }
-                            Mpd = ms2::build_invariant_measurement<double>(cp, obs_d, pf_d);
-                            Mmd = ms2::build_invariant_measurement<double>(cm, obs_d, pf_d);
+                            Mpd = ms2::build_invariant_measurement<double>(cp, obs_d0, pf_d);
+                            Mmd = ms2::build_invariant_measurement<double>(cm, obs_d0, pf_d);
                             valid = Mpd.ok && Mmd.ok;
                             if (!valid)
                                 eps *= 0.5;
@@ -346,11 +351,8 @@ struct S6RiekfUpdateBench {
                             const double Hv_T = -static_cast<double>(M.H_x[row * n + 6 * c + k]);
                             const double scale_d = std::max(std::abs(fd), std::abs(Hv_d));
                             const double scale_T = std::max(std::abs(fd), std::abs(Hv_T));
-                            const double rnd = std::numeric_limits<double>::epsilon() *
-                                               (std::abs(Mpd.r[row]) + std::abs(Mmd.r[row])) / (2.0 * eps);
-                            worst_fd = std::max(worst_fd, std::abs(fd - Hv_d) - (fd_tol + fd_tol * scale_d + rnd));
-                            worst_fd_T =
-                                std::max(worst_fd_T, std::abs(fd - Hv_T) - (fd_tol_T + fd_tol_T * scale_T + rnd));
+                            worst_fd = std::max(worst_fd, std::abs(fd - Hv_d) - (fd_tol + fd_tol * scale_d));
+                            worst_fd_T = std::max(worst_fd_T, std::abs(fd - Hv_T) - (fd_tol_T + fd_tol_T * scale_T));
                         }
                     }
                 }
