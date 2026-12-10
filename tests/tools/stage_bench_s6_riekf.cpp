@@ -90,80 +90,40 @@ TEST_CASE("S6 R-IEKF: every built-in fixture passes all invariants (float)", "[t
 
 namespace {
 template <typename T>
-void check_accepted_update_moves_poses() {
-    using V3 = branes::math::lie::detail::Vec<T, 3>;
-    using V2 = branes::math::lie::detail::Vec<T, 2>;
-    B::Input<T> in;
-    for (int c = 0; c < 3; ++c) {
-        branes::sdk::msckf::InvariantClone<T> cl;
-        cl.p = V3{{static_cast<T>(0.5 * c), T(0), T(0)}};
-        in.clones.push_back(cl);
-    }
-    in.p_f = V3{{T(0), T(0), T(3)}};
-    in.sigma = static_cast<T>(0.01);
-    // Small nonzero residual on every observation.
-    for (int c = 0; c < 3; ++c)
-        in.obs.push_back(
-            {static_cast<std::size_t>(c), 0, V2{{static_cast<T>(-0.5 * c / 3.0 + 0.02), static_cast<T>(0.02)}}});
-
-    const auto before = in.clones;
-    const auto out = B::run<T>(in, branes::tools::bench::kShipped);
-
-    REQUIRE(out.applied);
-    REQUIRE(out.clones_after.size() == before.size());
-    double moved = 0.0;
-    for (std::size_t i = 0; i < before.size(); ++i) {
-        const auto qb = before[i].R.quaternion();
-        const auto qa = out.clones_after[i].R.quaternion();
-        for (int k = 0; k < 4; ++k) {
-            REQUIRE(std::isfinite(static_cast<double>(qa[k])));
-            moved = std::max(moved, std::abs(static_cast<double>(qa[k] - qb[k])));
-        }
-        for (int k = 0; k < 3; ++k) {
-            REQUIRE(std::isfinite(static_cast<double>(out.clones_after[i].p[k])));
-            moved = std::max(moved, std::abs(static_cast<double>(out.clones_after[i].p[k] - before[i].p[k])));
-        }
-    }
-    INFO("max pose change = " << moved);
-    REQUIRE(moved > 0.0);
-}
-}  // namespace
-
-TEST_CASE("S6 R-IEKF: accepted update corrects clone poses (double)", "[tools][bench][s6][riekf][retraction]") {
-    check_accepted_update_moves_poses<double>();
-}
-
-TEST_CASE("S6 R-IEKF: accepted update corrects clone poses (float)", "[tools][bench][s6][riekf][retraction][float]") {
-    check_accepted_update_moves_poses<float>();
-}
-
-TEST_CASE("S6 R-IEKF: update reduces reprojection residual of a perturbed clone",
-          "[tools][bench][s6][riekf][retraction]") {
+void check_update_reduces_residual() {
     namespace ms2 = branes::sdk::msckf;
     const auto sc = B::make_scene();
-    const auto pf = sc.feats[0];
-
-    B::Input<double> in;
-    in.clones = sc.clones;
-    in.p_f = pf;
-    in.sigma = 0.01;
-    in.obs = B::track(sc.clones, pf);  // exact observations from the true poses
-    in.clones[1].p[1] += 0.05;         // perturb one clone; a feature shift cannot absorb this
+    B::Input<double> ind;
+    ind.clones = sc.clones;
+    ind.p_f = sc.feats[0];
+    ind.sigma = 0.01;
+    ind.obs = B::track(sc.clones, sc.feats[0]);  // exact observations from the true poses
+    ind.clones[1].p[1] += 0.05;                  // perturb one clone; a feature shift cannot absorb this
+    const auto in = B::decode_input<T>(B::encode_input(ind));
 
     auto res_norm = [&](const auto& cl) {
-        const auto M = ms2::build_invariant_measurement<double>(cl, in.obs, pf);
+        const auto M = ms2::build_invariant_measurement<T>(cl, in.obs, in.p_f);
         REQUIRE(M.ok);
         double s = 0.0;
-        for (const double v : M.r)
-            s += v * v;
+        for (const auto v : M.r)
+            s += static_cast<double>(v) * static_cast<double>(v);
         return s;
     };
     const double before = res_norm(in.clones);
-    const auto out = B::run<double>(in, bn::kShipped);
+    const auto out = B::run<T>(in, bn::kShipped);
     REQUIRE(out.applied);
     const double after = res_norm(out.clones_after);
     INFO("residual^2 before = " << before << ", after = " << after);
     REQUIRE(after < before);
+}
+}  // namespace
+
+TEST_CASE("S6 R-IEKF: update reduces reprojection residual (double)", "[tools][bench][s6][riekf][retraction]") {
+    check_update_reduces_residual<double>();
+}
+
+TEST_CASE("S6 R-IEKF: update reduces reprojection residual (float)", "[tools][bench][s6][riekf][retraction][float]") {
+    check_update_reduces_residual<float>();
 }
 
 TEST_CASE("S6 R-IEKF: Jacobian FD check tolerates large observation offsets", "[tools][bench][s6][riekf][fd]") {
